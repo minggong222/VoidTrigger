@@ -134,9 +134,32 @@ void AVoidTriggerGameMode::SpawnEnemy()
     
     // --- 2. 위치 계산 ---
     FVector PlayerLocation = PlayerPawn->GetActorLocation();
-    float RandomAngle = FMath::RandRange(0.f, 360.f);
-    FVector SpawnDirection = FVector(FMath::Cos(FMath::DegreesToRadians(RandomAngle)), FMath::Sin(FMath::DegreesToRadians(RandomAngle)), 0.f);
-    FVector SpawnLocation = PlayerLocation + (SpawnDirection * SpawnDistance);
+    // 아레나 경계 (Lv_HorrorArena 경계 벽 기준). 반경 0 이하면 제한 없음.
+    const FVector ArenaCenter = FVector::ZeroVector;
+    const float ArenaRadius = 5600.f;
+
+    FVector SpawnLocation = FVector::ZeroVector;
+    bool bFoundInside = false;
+    // 아레나 경계 밖에 스폰되지 않도록 여러 방향을 시도합니다.
+    for (int32 Attempt = 0; Attempt < 12; ++Attempt)
+    {
+        float RandomAngle = FMath::RandRange(0.f, 360.f);
+        FVector SpawnDirection = FVector(FMath::Cos(FMath::DegreesToRadians(RandomAngle)), FMath::Sin(FMath::DegreesToRadians(RandomAngle)), 0.f);
+        SpawnLocation = PlayerLocation + (SpawnDirection * SpawnDistance);
+        if (ArenaRadius <= 0.f || FVector::Dist2D(SpawnLocation, ArenaCenter) <= ArenaRadius)
+        {
+            bFoundInside = true;
+            break;
+        }
+    }
+    if (!bFoundInside)
+    {
+        // 모두 실패하면 경계 안쪽으로 끌어당깁니다.
+        FVector Offset = SpawnLocation - ArenaCenter;
+        Offset.Z = 0.f;
+        Offset = Offset.GetClampedToMaxSize(ArenaRadius);
+        SpawnLocation = FVector(ArenaCenter.X + Offset.X, ArenaCenter.Y + Offset.Y, SpawnLocation.Z);
+    }
 
     // ★ [핵심 추가] 스폰 위치를 플레이어 허리에서 바닥으로 강제 하강시킵니다.
     SpawnLocation.Z -= 90.f;
