@@ -7,6 +7,10 @@
 #include "VoidTriggerGameInstance.h"
 #include "VoidTriggerGameMode.h"
 #include "GameFramework/PawnMovementComponent.h" // 추가: 무브먼트 제어를 위해 필요
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimSequenceBase.h"
 
 // Sets default values
 AVoidTriggerEnemy::AVoidTriggerEnemy()
@@ -197,9 +201,11 @@ void AVoidTriggerEnemy::Deactivate()
 void AVoidTriggerEnemy::Activate(FVector NewLocation)
 {
     bIsActive = true;
-    
+
     CurrentHealth = MaxHealth;
     SetActorLocation(NewLocation);
+
+    ApplyRandomVisual();
     
     SetActorHiddenInGame(false);
     SetActorEnableCollision(true);
@@ -228,6 +234,102 @@ void AVoidTriggerEnemy::Activate(FVector NewLocation)
        SoundInterval, 
        true 
     );
+}
+
+void AVoidTriggerEnemy::ApplyRandomVisual()
+{
+    USkeletalMeshComponent* MeshComp = GetMesh();
+    if (!MeshComp || VisualVariants.Num() == 0) return;
+
+    // 처음 한 번, BP에 설정된 원래 외형을 기억해 둔다
+    if (!bDefaultVisualCached)
+    {
+        bDefaultVisualCached = true;
+        DefaultVisual.Mesh = MeshComp->GetSkeletalMeshAsset();
+        DefaultVisual.AnimClass = MeshComp->GetAnimClass();
+        DefaultVisual.RelativeLocation = MeshComp->GetRelativeLocation();
+        DefaultVisual.RelativeRotation = MeshComp->GetRelativeRotation();
+        const float S = MeshComp->GetRelativeScale3D().X;
+        DefaultVisual.ScaleMin = S;
+        DefaultVisual.ScaleMax = S;
+        DefaultVisual.Weight = DefaultMeshWeight;
+    }
+
+    // 가중치 랜덤 선택
+    TArray<const FEnemyVisualVariant*, TInlineAllocator<16>> Candidates;
+    float TotalWeight = 0.f;
+    if (bIncludeDefaultMesh && DefaultVisual.Mesh && DefaultVisual.Weight > 0.f)
+    {
+        Candidates.Add(&DefaultVisual);
+        TotalWeight += DefaultVisual.Weight;
+    }
+    for (const FEnemyVisualVariant& V : VisualVariants)
+    {
+        if (V.Mesh && V.Weight > 0.f)
+        {
+            Candidates.Add(&V);
+            TotalWeight += V.Weight;
+        }
+    }
+    if (Candidates.Num() == 0) return;
+
+    const FEnemyVisualVariant* Picked = Candidates.Last();
+    float Roll = FMath::FRandRange(0.f, TotalWeight);
+    for (const FEnemyVisualVariant* C : Candidates)
+    {
+        Roll -= C->Weight;
+        if (Roll <= 0.f) { Picked = C; break; }
+    }
+
+    // 메시 교체 (같은 메시면 애님 리셋 없이 유지)
+    if (MeshComp->GetSkeletalMeshAsset() != Picked->Mesh)
+    {
+        MeshComp->SetSkeletalMeshAsset(Picked->Mesh);
+    }
+
+    if (Picked->LoopAnimation)
+    {
+        // 애님 BP 없이 루프 애니메이션 하나만 재생. 떼로 몰려와도 동작이 겹치지 않게 시작 지점을 랜덤으로
+        MeshComp->PlayAnimation(Picked->LoopAnimation, true);
+        MeshComp->SetPlayRate(Picked->AnimPlayRate * FMath::FRandRange(0.9f, 1.1f));
+        if (const UAnimSequenceBase* Seq = Cast<UAnimSequenceBase>(Picked->LoopAnimation))
+        {
+            MeshComp->SetPosition(FMath::FRandRange(0.f, Seq->GetPlayLength()), false);
+        }
+    }
+    else
+    {
+        TSubclassOf<UAnimInstance> Anim = Picked->AnimClass ? Picked->AnimClass : DefaultVisual.AnimClass;
+        const bool bWasSingleNode = MeshComp->GetAnimationMode() != EAnimationMode::AnimationBlueprint;
+        if (bWasSingleNode)
+        {
+            MeshComp->SetAnimationMode(EAnimationMode::AnimationBlueprint);
+        }
+        if (Anim && (bWasSingleNode || MeshComp->GetAnimClass() != Anim))
+        {
+            MeshComp->SetAnimInstanceClass(Anim);
+        }
+        MeshComp->SetPlayRate(1.f);
+    }
+
+    // 머티리얼: 지정 없으면 메시 기본값으로 되돌림
+    MeshComp->EmptyOverrideMaterials();
+    for (int32 i = 0; i < Picked->OverrideMaterials.Num(); ++i)
+    {
+        if (Picked->OverrideMaterials[i])
+        {
+            MeshComp->SetMaterial(i, Picked->OverrideMaterials[i]);
+        }
+    }
+
+    const float Scale = FMath::FRandRange(Picked->ScaleMin, FMath::Max(Picked->ScaleMin, Picked->ScaleMax));
+    MeshComp->SetRelativeLocationAndRotation(Picked->RelativeLocation, Picked->RelativeRotation);
+    MeshComp->SetRelativeScale3D(FVector(Scale));
+
+    // 메시/애님을 바꾸면 포즈가 기본(T포즈)으로 초기화된다.
+    // 다음 틱을 기다리지 않고 바로 한 번 평가해 둔다. 레벨업 창 등으로 일시정지된 순간에 스폰돼도 T포즈로 멈춰 보이지 않게.
+    MeshComp->TickAnimation(0.f, false);
+    MeshComp->RefreshBoneTransforms();
 }
 
 void AVoidTriggerEnemy::NotifyActorBeginOverlap(AActor* OtherActor)

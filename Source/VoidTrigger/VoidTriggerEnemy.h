@@ -7,6 +7,49 @@
 #include "Components/AudioComponent.h"
 #include "VoidTriggerEnemy.generated.h"
 
+// 한 적 BP 안에서 랜덤으로 골라 쓸 외형 하나
+USTRUCT(BlueprintType)
+struct FEnemyVisualVariant
+{
+    GENERATED_BODY()
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visual")
+    TObjectPtr<class USkeletalMesh> Mesh = nullptr;
+
+    // 비워두면 BP에 설정된 기본 애님 BP를 그대로 사용
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visual")
+    TSubclassOf<class UAnimInstance> AnimClass;
+
+    // 지정하면 애님 BP 없이 이 애니메이션 하나를 반복 재생 (걷기/달리기/비행 루프)
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visual")
+    TObjectPtr<class UAnimationAsset> LoopAnimation = nullptr;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visual", meta = (ClampMin = "0.05"))
+    float AnimPlayRate = 1.f;
+
+    // 비워두면 메시 기본 머티리얼 사용. 색 변형용 머티리얼 인스턴스를 슬롯 순서대로 넣음
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visual")
+    TArray<TObjectPtr<class UMaterialInterface>> OverrideMaterials;
+
+    // 메시 컴포넌트 상대 위치/회전 (캡슐 바닥 맞추기용)
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visual")
+    FVector RelativeLocation = FVector(0.f, 0.f, -88.f);
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visual")
+    FRotator RelativeRotation = FRotator(0.f, -90.f, 0.f);
+
+    // 스폰마다 이 범위에서 균일 스케일을 랜덤으로 뽑음
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visual", meta = (ClampMin = "0.05"))
+    float ScaleMin = 1.f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visual", meta = (ClampMin = "0.05"))
+    float ScaleMax = 1.f;
+
+    // 뽑힐 확률 가중치
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visual", meta = (ClampMin = "0.0"))
+    float Weight = 1.f;
+};
+
 UCLASS()
 class VOIDTRIGGER_API AVoidTriggerEnemy : public ACharacter
 {
@@ -47,7 +90,27 @@ protected:
     // 에디터에서 할당해 줄 아웃라인 머티리얼 원본
     UPROPERTY(EditAnywhere, Category = "Materials")
     class UMaterialInterface* OutlineMaterialData;
-public: 
+
+    // --- 외형 랜덤 ---
+    // 비어 있으면 BP 기본 메시만 사용
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visual")
+    TArray<FEnemyVisualVariant> VisualVariants;
+
+    // BP에 원래 설정된 메시도 후보에 포함할지
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visual")
+    bool bIncludeDefaultMesh = true;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visual", meta = (ClampMin = "0.0"))
+    float DefaultMeshWeight = 1.f;
+
+    // Activate 때마다 호출되어 외형을 다시 뽑음
+    void ApplyRandomVisual();
+
+private:
+    bool bDefaultVisualCached = false;
+    FEnemyVisualVariant DefaultVisual;
+
+public:
     // Called every frame
     virtual void Tick(float DeltaTime) override;
 
